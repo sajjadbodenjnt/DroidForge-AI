@@ -1,65 +1,75 @@
 # DroidForge Android Build Engine (Termux)
 
-A Termux-first bootstrap and build toolkit for compiling Android Gradle projects on Android ARM64 devices.
+A Termux-first build toolkit for Android Gradle projects and related mobile/web development workflows.
 
-## Quick install
+## One-command install
 
-Run in Termux:
+Run inside Termux:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sajjadbodenjnt/DroidForge-AI/main/install.sh | bash
-```
-
-Then reload the shell and check the environment:
-
-```bash
 source ~/.bashrc
 droidforge doctor
 ```
 
-Build an existing Android project:
+## Build an Android project
 
 ```bash
 droidforge build ~/downloads/MyAndroidProject
 ```
 
-The APK is reported with its path and SHA-256 checksum.
+Release build:
 
-## What this repository provides
+```bash
+droidforge build ~/downloads/MyAndroidProject --release
+```
 
-- Termux package bootstrap (JDK, Gradle, Git, CMake, Ninja, Clang and utilities).
-- Android SDK discovery and environment configuration.
-- SDK/Build Tools/NDK diagnostics.
-- Gradle project build orchestration.
-- APK discovery, package metadata inspection and signature verification when tools are available.
-- A GitHub Actions workflow for repository script validation.
+Run another Gradle task:
 
-## Important platform reality
+```bash
+droidforge build ~/downloads/MyAndroidProject --task testDebugUnitTest
+```
 
-This repository does **not** commit multi-gigabyte Android SDK/NDK archives. The installer prepares Termux tools and discovers an SDK already installed on the device. SDK platforms and Build Tools must be installed from a compatible SDK source and accepted under their licenses.
+## Optional development profiles
 
-Official Android SDK command-line tools and many NDK host binaries are distributed for desktop Linux (glibc/x86_64). They are not automatically executable on Android/Termux (Bionic/ARM64). A successful Java/Gradle build does not prove native NDK/CMake builds work. `droidforge doctor` reports these limitations instead of pretending they are fixed.
+```bash
+droidforge-profiles web
+droidforge-profiles python
+droidforge-profiles native
+droidforge-profiles all
+```
 
-## Commands
+## Included
 
-- `droidforge doctor` — inspect JDK, Gradle, SDK, Build Tools, NDK and Termux.
-- `droidforge build [project-dir]` — run `assembleDebug` (default).
-- `droidforge build [project-dir] --release` — run `assembleRelease`.
-- `droidforge build [project-dir] --task <gradle-task>` — run a specific Gradle task.
-- `droidforge env` — print configured environment.
-- `droidforge help` — show help.
+- JDK and Gradle bootstrap.
+- Git, curl/wget, archive and shell utilities.
+- Termux Clang, CMake and Ninja.
+- Android SDK path discovery and local.properties generation.
+- SDK platform, Build Tools and NDK diagnostics.
+- Gradle build orchestration for existing Android projects.
+- APK discovery, SHA-256 and signature checks when the relevant tools exist.
+- Optional Node.js, Python and native C/C++ development packages.
+- GitHub Actions shell-script validation.
 
-## Expected device
+## Important: no false "universal build" claims
+
+No single toolchain builds every kind of app. Native Android, NDK/C++, Flutter, React Native, Ionic/Capacitor, web and Python projects have different dependencies. See [Project support](docs/PROJECT_SUPPORT.md).
+
+Official Android SDK/NDK packages often contain Linux desktop host executables (glibc and/or x86_64). Termux runs Android Bionic on ARM64. Extracting those archives does not make the host binaries runnable on the phone. See [SDK/NDK compatibility](docs/ANDROID_SDK_NDK.md).
+
+This installer does not download multi-gigabyte SDK/NDK archives or silently claim they are working. It configures Termux tools and checks an SDK already present on the device. Some Android builds, especially NDK/CMake builds, may need a Linux x86_64 build worker such as GitHub Actions.
+
+## Device and storage
 
 - Termux on Android ARM64/aarch64.
-- Recommended 8 GB RAM or more.
-- Sufficient storage for Gradle caches, Android platforms and project dependencies.
-- Internet is needed for initial package/dependency downloads. Gradle can work offline only after all required dependencies have been cached.
+- 8 GB RAM is recommended for larger Gradle builds.
+- Keep several GB of free storage for Gradle caches, SDK platforms and project dependencies.
+- Internet is required for first-time package and dependency downloads. Offline Gradle builds work only after dependencies have been cached.
 
 ## Security
 
-Only build source projects you trust. Gradle build scripts and plugins execute code on your device. Review imported projects before building.
+Gradle build scripts and plugins execute code. Build only projects you trust and inspect imported sources first.
 
-## Status
+## Current verification status
 
-This is a build-engine bootstrap foundation. It must be validated against the exact Android SDK/NDK layout on the target phone. Do not treat a CI shell-script pass as proof of a successful on-device APK build.
+The repository contains an installer, build orchestrator, diagnostics and CI syntax checks. A passing GitHub shell-script validation is **not** proof that Android SDK/NDK compilation works on your particular phone. Run `droidforge doctor` and then test with a small real Android project.
