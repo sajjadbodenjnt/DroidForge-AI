@@ -1,4 +1,4 @@
-#!/data/data/com.termux/files/usr/bin/bash
+#!/usr/bin/env bash
 set -Eeuo pipefail
 
 REPO_URL="https://github.com/sajjadbodenjnt/DroidForge-AI.git"
