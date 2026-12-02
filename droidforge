@@ -1,0 +1,172 @@
+#!/data/data/com.termux/files/usr/bin/bash
+set -Eeuo pipefail
+
+VERSION="0.1.0"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[[ -f "$HOME/.droidforge/env.sh" ]] && source "$HOME/.droidforge/env.sh"
+
+red(){ printf '\033[31m%s\033[0m\n' "$*"; }
+green(){ printf '\033[32m%s\033[0m\n' "$*"; }
+yellow(){ printf '\033[33m%s\033[0m\n' "$*"; }
+section(){ printf '\n== %s ==\n' "$*"; }
+
+find_sdk() {
+  local candidates=("${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/android-sdk" "$HOME/Android/Sdk" "$PREFIX/share/android-sdk")
+  local p
+  for p in "${candidates[@]}"; do
+    [[ -n "$p" && -d "$p/platforms" ]] && { printf '%s' "$p"; return 0; }
+  done
+  return 1
+}
+
+doctor() {
+  local problems=0 sdk=""
+  section "Device"
+  echo "OS: $(uname -a)"
+  echo "Architecture: $(uname -m)"
+  echo "Termux prefix: ${PREFIX:-not detected}"
+  if [[ "$(uname -m)" == "aarch64" ]]; then green "ARM64 device detected"; else yellow "This toolkit is intended for ARM64 Termux."; fi
+
+  section "Java and Gradle"
+  if command -v java >/dev/null 2>&1; then java -version 2>&1 | head -n 3; else red "Java missing"; problems=$((problems+1)); fi
+  if command -v gradle >/dev/null 2>&1; then gradle --version | head -n 8; else red "Gradle missing"; problems=$((problems+1)); fi
+
+  section "Android SDK"
+  if sdk="$(find_sdk)"; then
+    green "SDK found: $sdk"
+    echo "ANDROID_HOME=$sdk"
+    echo "Installed platforms:"
+    find "$sdk/platforms" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null || ls "$sdk/platforms"
+    echo "Installed Build Tools:"
+    if [[ -d "$sdk/build-tools" ]]; then ls "$sdk/build-tools"; else red "build-tools directory missing"; problems=$((problems+1)); fi
+    [[ -d "$sdk/platform-tools" ]] && green "platform-tools found" || yellow "platform-tools missing"
+  else
+    red "No Android SDK with a platforms/ directory found."
+    echo "Set ANDROID_HOME to the SDK directory, for example: $HOME/android-sdk"
+    problems=$((problems+1))
+  fi
+
+  section "Native build tools"
+  for tool in clang cmake ninja aapt aapt2 apksigner zipalign; do
+    if command -v "$tool" >/dev/null 2>&1; then green "$tool: $(command -v "$tool")"; else yellow "$tool: not installed"; fi
+  done
+
+  if [[ -n "$sdk" && -d "$sdk/ndk" ]]; then
+    echo "NDK versions: $(find "$sdk/ndk" -mindepth 1 -maxdepth 1 -type d -printf '%f ' 2>/dev/null)"
+    local ndk host
+    for ndk in "$sdk"/ndk/*; do
+      [[ -d "$ndk" ]] || continue
+      for host in linux-aarch64 linux-x86_64; do
+        if [[ -x "$ndk/toolchains/llvm/prebuilt/$host/bin/clang" ]]; then
+          green "NDK compiler exists: $ndk ($host)"
+        fi
+      done
+    done
+    yellow "NDK folder presence alone does not prove its compiler can run on Android/Termux."
+  else
+    yellow "No SDK NDK directory detected. Java-only Android projects may still build."
+  fi
+
+  section "Result"
+  if (( problems == 0 )); then green "Basic environment checks passed. This is not yet proof that a project builds."; else red "$problems required check(s) need attention."; fi
+  echo "For native projects, confirm the NDK compiler and CMake host binaries are executable on this device."
+  return 0
+}
+
+build() {
+  local project="$1" mode="debug" task="" sdk=""
+  shift || true
+  while (($#)); do
+    case "$1" in
+      --release) mode="release" ;;
+      --debug) mode="debug" ;;
+      --task) shift; task="${1:-}"; [[ -n "$task" ]] || { red "--task needs a Gradle task"; exit 2; } ;;
+      *) red "Unknown option: $1"; exit 2 ;;
+    esac
+    shift
+  done
+  [[ -d "$project" ]] || { red "Project directory not found: $project"; exit 2; }
+  project="$(cd "$project" && pwd)"
+  [[ -f "$project/settings.gradle" || -f "$project/settings.gradle.kts" || -f "$project/build.gradle" || -f "$project/build.gradle.kts" ]] || {
+    red "No Gradle Android project files found in $project"; exit 2;
+  }
+
+  sdk="$(find_sdk || true)"
+  if [[ -z "$sdk" ]]; then
+    red "Android SDK not found. Run 'droidforge doctor' and configure ANDROID_HOME."; exit 3
+  fi
+  export ANDROID_HOME="$sdk" ANDROID_SDK_ROOT="$sdk"
+  printf 'sdk.dir=%s\n' "$sdk" > "$project/local.properties"
+
+  if [[ -x "$project/gradlew" ]]; then
+    chmod +x "$project/gradlew"
+    GRADLE_CMD=("$project/gradlew")
+  elif command -v gradle >/dev/null 2>&1; then
+    GRADLE_CMD=("$(command -v gradle)")
+  else
+    red "Neither Gradle wrapper nor system Gradle is available."; exit 4
+  fi
+
+  if [[ -n "${ANDROID_AAPT2_OVERRIDE:-}" && -x "$ANDROID_AAPT2_OVERRIDE" ]]; then
+    export GRADLE_OPTS="${GRADLE_OPTS:-} -Dandroid.aapt2FromMavenOverride=$ANDROID_AAPT2_OVERRIDE"
+  elif command -v aapt2 >/dev/null 2>&1; then
+    export GRADLE_OPTS="${GRADLE_OPTS:-} -Dandroid.aapt2FromMavenOverride=$(command -v aapt2)"
+  fi
+
+  if [[ -z "$task" ]]; then
+    [[ "$mode" == "release" ]] && task="assembleRelease" || task="assembleDebug"
+  fi
+
+  section "Build"
+  echo "Project: $project"
+  echo "SDK: $sdk"
+  echo "Task: $task"
+  echo "Gradle: ${GRADLE_CMD[*]}"
+  cd "$project"
+  "${GRADLE_CMD[@]}" --no-daemon --stacktrace "$task"
+
+  section "APK artifacts"
+  local found=0 apk
+  while IFS= read -r -d '' apk; do
+    found=1
+    echo "APK: $apk"
+    ls -lh "$apk"
+    if command -v apksigner >/dev/null 2>&1; then
+      apksigner verify --verbose "$apk" && green "APK signature verification passed" || yellow "APK signature verification failed"
+    else
+      yellow "apksigner unavailable; signature not independently verified."
+    fi
+    if command -v aapt >/dev/null 2>&1; then aapt dump badging "$apk" | head -n 3 || true; fi
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "$apk"; fi
+  done < <(find "$project" -type f -path '*/build/outputs/apk/*/*.apk' -print0)
+  (( found == 1 )) || { yellow "Build task finished but no APK was found. This may be a library or non-APK module."; return 5; }
+  green "Build task completed. Review the output above and install the APK only after verification."
+}
+
+help() {
+  cat <<'EOF'
+DroidForge Android Build Engine
+Usage:
+  droidforge doctor
+  droidforge env
+  droidforge build [project-directory] [--debug|--release] [--task <task>]
+  droidforge help
+
+Examples:
+  droidforge doctor
+  droidforge build ~/downloads/MyApp
+  droidforge build ~/downloads/MyApp --release
+  droidforge build ~/downloads/MyApp --task testDebugUnitTest
+
+The build command requires a compatible Android SDK and Gradle project.
+EOF
+}
+
+case "${1:-help}" in
+  doctor) doctor ;;
+  env) echo "ANDROID_HOME=${ANDROID_HOME:-unset}"; echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"; echo "JAVA_HOME=${JAVA_HOME:-unset}"; echo "PATH=$PATH" ;;
+  build) shift; project="${1:-$PWD}"; [[ $# -gt 0 ]] && shift || true; build "$project" "$@" ;;
+  help|-h|--help) help ;;
+  --version|-v) echo "DroidForge $VERSION" ;;
+  *) red "Unknown command: $1"; help; exit 2 ;;
+esac
