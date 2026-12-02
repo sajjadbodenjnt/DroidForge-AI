@@ -1,0 +1,29 @@
+name: Build Engine Validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Validate shell syntax
+        run: |
+          bash -n install.sh
+          bash -n droidforge
+      - name: Validate command help
+        run: |
+          chmod +x droidforge
+          ./droidforge help
+          ./droidforge --version
+      - name: Check required files
+        run: |
+          test -s README.md
+          test -s install.sh
+          test -s droidforge
