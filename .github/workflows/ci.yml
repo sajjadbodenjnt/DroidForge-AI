@@ -17,6 +17,7 @@ jobs:
         run: |
           bash -n install.sh
           bash -n droidforge
+          bash -n profiles.sh
       - name: Validate command help
         run: |
           chmod +x droidforge
@@ -27,3 +28,6 @@ jobs:
           test -s README.md
           test -s install.sh
           test -s droidforge
+          test -s profiles.sh
+          test -s docs/ANDROID_SDK_NDK.md
+          test -s docs/PROJECT_SUPPORT.md
